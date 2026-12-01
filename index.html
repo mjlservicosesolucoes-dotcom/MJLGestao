@@ -4430,17 +4430,54 @@ function sincronizar(){
   }).catch(()=>{});
   // Busca fotos (metadados — as imagens ficam no Drive)
   fetch(url+'?acao=getCronoFeitos',{redirect:'follow',headers:{'Accept':'application/json'}}).then(function(r){return r.json();}).then(function(data){
-    if(data&&data.cronoFeitos){
-      if(!DB.cronoFeitos)DB.cronoFeitos=[];
-      data.cronoFeitos.forEach(function(cf){ if(cf&&!DB.cronoFeitos.find(x=>x.itemId===cf.itemId&&x.colaboradorId===cf.colaboradorId&&x.data===cf.data)) DB.cronoFeitos.push(cf); });
+    // ================================================================
+    // v58 — A PLANILHA MANDA. O QUE SAI DE LA, SAI DAQUI.
+    //
+    // Ate aqui esta sincronizacao so ACRESCENTAVA: para cada registro
+    // vindo da planilha, se nao existisse aqui, entrava. O que nunca
+    // acontecia era o contrario — registro APAGADO na planilha ficava
+    // para sempre no navegador.
+    //
+    // Em 01/12/2026 a Marjorie marcou sem querer uma tarefa no
+    // Bandeirantes e pediu para apagar. A planilha foi limpa na hora.
+    // Mas o Relatorio do Sindico continuou mostrando o dia 30/11 com
+    // "1 tarefa", e Sincronizar nao adiantava — o registro morava aqui,
+    // nao la. Correcao feita na planilha nunca chegava na tela.
+    //
+    // Agora a lista da planilha substitui a de ca. Isso e seguro
+    // porque CronoFeitos so nasce no App Campo e so chega por aqui:
+    // nao existe registro que exista neste navegador e nao exista na
+    // planilha. A troca so acontece com lista NAO VAZIA — resposta
+    // quebrada ou sem internet nunca zera o que ja esta no aparelho.
+    //
+    // A chave de duplicata continua a mesma (itemId + colaborador +
+    // data), para os numeros do relatorio nao mudarem de repente.
+    // ================================================================
+    if(data&&data.cronoFeitos&&data.cronoFeitos.length){
+      var _cfVistos={}, _cfNovo=[];
+      data.cronoFeitos.forEach(function(cf){
+        if(!cf) return;
+        var k=(cf.itemId||'')+'|'+(cf.colaboradorId||'')+'|'+(cf.data||'');
+        if(_cfVistos[k]) return;
+        _cfVistos[k]=1; _cfNovo.push(cf);
+      });
+      DB.cronoFeitos=_cfNovo;
       salvarDB();
       if(document.getElementById('page-tarefasfeitas')&&document.getElementById('page-tarefasfeitas').classList.contains('active')) renderTarefasFeitas();
     }
   }).catch(function(){});
   fetch(url+'?acao=getFotos',{redirect:'follow',headers:{'Accept':'application/json'}}).then(function(r){return r.json();}).then(function(data){
-    if(data&&data.fotos){
-      if(!DB.fotos)DB.fotos=[];
-      data.fotos.forEach(function(f){ if(f&&f.id&&!DB.fotos.find(x=>x.id===f.id)) DB.fotos.push(f); });
+    // v58: mesma regra das tarefas (ver o bloco acima). Foto apagada
+    // da planilha precisa sumir da tela tambem — senao a miniatura
+    // continua no relatorio apontando para um arquivo que ja nao
+    // deveria estar ali.
+    if(data&&data.fotos&&data.fotos.length){
+      var _fVistos={}, _fNovo=[];
+      data.fotos.forEach(function(f){
+        if(!f||!f.id||_fVistos[f.id]) return;
+        _fVistos[f.id]=1; _fNovo.push(f);
+      });
+      DB.fotos=_fNovo;
       salvarDB();
       if(document.getElementById('page-fotos')&&document.getElementById('page-fotos').classList.contains('active')) renderFotos();
     }
@@ -8318,7 +8355,7 @@ if('serviceWorker' in navigator && location.protocol==='https:'){
 (function(){
   var b=document.createElement('div');
   b.style.cssText='position:fixed;bottom:4px;right:8px;font-size:10px;color:#9aa5b1;z-index:9999;pointer-events:none;background:rgba(255,255,255,.75);padding:1px 6px;border-radius:8px;';
-  b.textContent='MJL Gestão v57';
+  b.textContent='MJL Gestão v58';
   b.className='no-print';  // v42: o selinho de versao nao vai ao papel
   document.body.appendChild(b);
 })();
@@ -8333,4 +8370,3 @@ window.addEventListener('afterprint', function(){ document.body.classList.remove
 
 </body>
 </html>
-
