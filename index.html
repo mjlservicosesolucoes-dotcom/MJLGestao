@@ -700,6 +700,9 @@ tr:hover td{background:var(--brand-light);}
           <button class="btn btn-ghost btn-sm" onclick="avAba('cancelados')" id="av-t3">🚫 Cancelados</button>
           <div style="flex:1;"></div>
           <select id="av-local" onchange="renderAvulsos()" style="font-size:13px;padding:7px 10px;border-radius:8px;border:1.5px solid var(--border);"></select>
+          <!-- v60: Cuidados do mes — o que a equipe fez alem do combinado -->
+          <input type="month" id="av-mes" style="font-size:13px;padding:7px 10px;border-radius:8px;border:1.5px solid var(--border);">
+          <button class="btn btn-ghost btn-sm" onclick="cuidadosDoMes()" title="Relatório do que a equipe fez além do cronograma, para enviar ao síndico">💙 Cuidados do mês</button>
           <button class="btn btn-primary btn-sm" onclick="abrirModalAvulso()">+ Novo avulso</button>
         </div>
       </div>
@@ -7164,6 +7167,98 @@ function _avParHTML(nome, fa, fd){
   return h;
 }
 
+// ================================================================
+// v60 — CUIDADOS DO MES
+//
+// Ha condominios em que a MJL nao faz o cronograma — no Le Levant a
+// rotina e da equipe de la. Mas o colaborador faz coisas alem do
+// combinado: lava a parede do play porque o sindico pediu, limpa o
+// corredor porque viu que precisava. Isso nao aparecia em lugar
+// nenhum, e no fim do mes a nota fiscal ia sozinha.
+//
+// O App Campo registra cada um desses no "Antes e Depois" (v40) e
+// eles chegam aqui como avulso com origem 'colaborador' e
+// cobravel false. Este relatorio junta os do mes, por condominio,
+// com a foto de antes e a de depois lado a lado.
+//
+// NAO e cobranca: sai sem valor nenhum, de proposito. E o documento
+// que vai junto com a nota mostrando o que foi entregue a mais.
+// ================================================================
+function cuidadosDoMes(){
+  var cliente=(document.getElementById('av-local')||{}).value||'';
+  var mes=(document.getElementById('av-mes')||{}).value||'';
+  if(!cliente){ alert('Escolha primeiro o condomínio, no seletor ao lado.'); return; }
+  if(!mes){ alert('Escolha o mês.'); return; }
+
+  var lista=avTodos().filter(function(a){
+    if(!a||a.cliente!==cliente) return false;
+    if(a.status!=='concluido') return false;
+    // so o que nasceu no celular do colaborador; avulso vendido fica
+    // de fora — aquele e servico cobrado, nao cortesia
+    var ehAD = (a.origem==='colaborador') || (a.tipoRegistro==='antesdepois');
+    if(!ehAD) return false;
+    return String(a.data||'').slice(0,7)===mes;
+  }).sort(function(x,y){ return String(x.data||'').localeCompare(String(y.data||'')); });
+
+  var ano=+mes.split('-')[0], mm=+mes.split('-')[1];
+  var nomeMes=(typeof MESES_EXT!=='undefined' && MESES_EXT[mm-1]) ? MESES_EXT[mm-1] : mes;
+
+  if(!lista.length){
+    alert('Nenhum registro de Antes e Depois para '+cliente+' em '+nomeMes+'/'+ano+'.\n\n'+
+          'Se a equipe registrou pelo app, clique em Sincronizar e tente de novo.');
+    return;
+  }
+
+  var dias={}, pedidos={};
+  lista.forEach(function(a){
+    dias[a.data]=1;
+    var q=(a.pedidoPor||'').trim();
+    if(q) pedidos[q]=(pedidos[q]||0)+1;
+  });
+  var nDias=Object.keys(dias).length;
+  var quemLista=Object.keys(pedidos).sort(function(a,b){ return pedidos[b]-pedidos[a]; });
+
+  var h='<div id="av-para-imprimir" class="rel-doc">';
+  h+='<div class="rel-titulo">';
+  h+='<div class="rel-kicker">CUIDADOS DO M\u00caS \u2014 AL\u00c9M DO COMBINADO</div>';
+  h+='<h1 class="rel-cliente">'+escaparHTML(cliente)+'</h1>';
+  h+='<div class="rel-titulo-linha"><span class="rel-periodo">'+nomeMes+' de '+ano+'</span>'+
+     '<span class="rel-emitido">emitido em '+_avData(new Date().toISOString().slice(0,10))+'</span></div></div>';
+
+  h+='<div class="rel-sec"><h2>O que este documento mostra</h2>';
+  h+='<p class="rel-texto">Al\u00e9m da rotina contratada, a equipe da MJL registrou no m\u00eas '+
+     '<strong>'+lista.length+' servi\u00e7o(s)</strong> feitos a mais neste condom\u00ednio, em '+
+     '<strong>'+nDias+' dia(s)</strong> diferentes. Cada um foi fotografado <strong>antes</strong> e '+
+     '<strong>depois</strong>, no momento da execu\u00e7\u00e3o, pelo pr\u00f3prio colaborador que fez o servi\u00e7o.</p>';
+  if(quemLista.length){
+    h+='<p class="rel-texto">Solicitados por: '+quemLista.map(function(q){
+      return escaparHTML(q)+' ('+pedidos[q]+')'; }).join(' \u00b7 ')+'.</p>';
+  }
+  h+='<p class="rel-texto" style="font-size:12px;color:#6b7b8b;">Nenhum dos servi\u00e7os listados aqui foi cobrado. '+
+     'Este documento acompanha a nota fiscal apenas como registro do que foi entregue.</p>';
+  h+='</div>';
+
+  lista.forEach(function(a,ix){
+    var antes=_avFotos(a,'antes'), depois=_avFotos(a,'depois');
+    h+='<div class="rel-sec'+(ix>0?' rel-quebra':'')+'"><h2>'+(ix+1)+'. '+escaparHTML(a.servico||'Servi\u00e7o')+'</h2>';
+    h+='<p class="rel-texto"><strong>'+_avData(a.data)+'</strong>'+
+       (a.fimHora?(' \u00b7 '+a.fimHora):'')+
+       ((a.pedidoPor||'').trim()?(' \u00b7 solicitado por '+escaparHTML(a.pedidoPor)):' \u00b7 por iniciativa da equipe')+
+       '</p>';
+    if(a.relatorio) h+='<div class="ri-obs" style="margin-bottom:8px;">'+escaparHTML(a.relatorio)+'</div>';
+    if(antes.length||depois.length) h+=_avParesHTML(a,antes,depois);
+    else h+='<p class="rel-texto" style="color:#8a9aaa;font-size:12px;">Fotos ainda n\u00e3o sincronizadas.</p>';
+    h+='</div>';
+  });
+
+  h+='<div class="rel-sec"><h2>MJL Servi\u00e7os e Solu\u00e7\u00f5es</h2>';
+  h+='<p class="rel-texto">CNPJ 46.636.732/0001-73 \u00b7 (21) 96838-1313 \u00b7 contato@mjlservicosesolucoes.com.br</p>';
+  h+='<p class="rel-texto" style="font-size:12px;color:#6b7b8b;">Qualidade e excel\u00eancia em servi\u00e7os.</p>';
+  h+='</div></div>';
+
+  abrirDocViewer('Cuidados do m\u00eas \u2014 '+cliente+' \u00b7 '+nomeMes+'/'+ano, h);
+}
+
 function imprimirAvulso(id){
   var a=avTodos().find(function(x){ return x.id===id; });
   if(!a){ alert('Avulso n\u00e3o encontrado. Clique em Sincronizar e tente de novo.'); return; }
@@ -8563,7 +8658,7 @@ if('serviceWorker' in navigator && location.protocol==='https:'){
 (function(){
   var b=document.createElement('div');
   b.style.cssText='position:fixed;bottom:4px;right:8px;font-size:10px;color:#9aa5b1;z-index:9999;pointer-events:none;background:rgba(255,255,255,.75);padding:1px 6px;border-radius:8px;';
-  b.textContent='MJL Gestão v59';
+  b.textContent='MJL Gestão v60';
   b.className='no-print';  // v42: o selinho de versao nao vai ao papel
   document.body.appendChild(b);
 })();
