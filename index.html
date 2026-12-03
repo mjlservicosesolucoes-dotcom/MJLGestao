@@ -1166,9 +1166,30 @@ tr:hover td{background:var(--brand-light);}
     <div class="fg"><label>Resumo (aparece na lista)</label><input type="text" id="info-resumo" placeholder="Breve descrição..."></div>
     <div class="fg"><label>Conteúdo completo *</label><textarea id="info-conteudo" placeholder="Texto completo do informativo, regras, orientações..." style="min-height:120px;"></textarea></div>
     <div class="fg"><label>Destinatários</label>
-      <select id="info-dest"><option value="todos">Todos os colaboradores</option><option value="cliente">Por cliente/local</option></select>
+      <select id="info-dest" onchange="infoTrocaDest()">
+        <option value="todos">Todos os colaboradores</option>
+        <option value="local">Um ou mais postos</option>
+        <option value="pessoa">Colaborador(es) específico(s)</option>
+      </select>
     </div>
-    <div class="fg" id="info-dest-cli" style="display:none"><label>Selecionar cliente</label><select id="info-cli-sel"></select></div>
+    <!-- v59: antes isto era so um rotulo. Agora o Campo filtra de verdade. -->
+    <div class="fg" id="info-dest-cli" style="display:none">
+      <label>Marque os postos</label>
+      <div id="info-locais-box" style="max-height:170px;overflow:auto;border:1.5px solid var(--border);border-radius:var(--r-sm);padding:9px;"></div>
+      <select id="info-cli-sel" style="display:none"></select>
+    </div>
+    <div class="fg" id="info-dest-pes" style="display:none">
+      <label>Marque as pessoas</label>
+      <input type="text" id="info-busca-pes" placeholder="Buscar pelo nome..." oninput="infoPintaPessoas()" style="margin-bottom:7px;">
+      <div id="info-pessoas-box" style="max-height:190px;overflow:auto;border:1.5px solid var(--border);border-radius:var(--r-sm);padding:9px;"></div>
+      <div style="font-size:12px;color:#7b2d8b;font-weight:700;margin-top:7px;">🔒 Só quem estiver marcado aqui vai receber. Ninguém mais vê.</div>
+    </div>
+    <!-- v59: anexo em PDF (contracheque, holerite, ASO) -->
+    <div class="fg">
+      <label>Anexar PDF (opcional)</label>
+      <input type="file" id="info-pdf" accept="application/pdf,.pdf" onchange="infoEscolheuPdf(event)">
+      <div id="info-pdf-info" style="font-size:12.5px;color:var(--text2);margin-top:6px;"></div>
+    </div>
     <div style="display:flex;align-items:center;gap:10px;padding:12px;background:var(--yellow-light);border-radius:var(--r-sm);margin-bottom:14px;">
       <input type="checkbox" id="info-exige-assin" style="width:20px;height:20px;cursor:pointer;">
       <label for="info-exige-assin" style="font-size:13px;font-weight:700;color:var(--yellow);cursor:pointer;">Exige assinatura digital do colaborador</label>
@@ -4970,64 +4991,251 @@ function filtrarInfos(f,el){
   renderInformativos(f);
 }
 
+var infoVerArquivados=false;
+function infoAlternarArquivados(){
+  infoVerArquivados=!infoVerArquivados;
+  renderInformativos(filtInfo);
+}
+
 function renderInformativos(f){
   const el=document.getElementById('lista-informativos');
-  let l=[...DB.informativos].sort((a,b)=>b.timestamp-a.timestamp);
-  if(f&&f!=='todos') l=l.filter(i=>i.tipo===f);
-  if(!l.length){ el.innerHTML='<p style="color:var(--text3)">Nenhum informativo.</p>'; return; }
-  el.innerHTML=l.map(inf=>{
-    const assinados=DB.assinaturas.filter(a=>a.informativoId===inf.id).length;
-    const total=DB.colaboradores.filter(c=>c.status==='ativo').length;
+  let todos=[...DB.informativos].sort((a,b)=>b.timestamp-a.timestamp);
+  if(f&&f!=='todos') todos=todos.filter(i=>i.tipo===f);
+  var nArq=todos.filter(function(i){ return i.arquivado; }).length;
+  let l=todos.filter(function(i){ return infoVerArquivados ? i.arquivado : !i.arquivado; });
+
+  var barra='<div style="display:flex;justify-content:flex-end;margin-bottom:10px;">'+
+    '<button class="btn btn-ghost btn-sm" onclick="infoAlternarArquivados()">'+
+    (infoVerArquivados?'← Voltar aos ativos':('🗄️ Ver arquivados'+(nArq?(' ('+nArq+')'):'')))+
+    '</button></div>';
+
+  if(!l.length){
+    el.innerHTML=barra+'<p style="color:var(--text3)">'+(infoVerArquivados?'Nenhum informativo arquivado.':'Nenhum informativo.')+'</p>';
+    return;
+  }
+  el.innerHTML=barra+l.map(inf=>{
+    // v59: a conta e sobre QUEM DEVIA RECEBER, nao sobre a empresa
+    // inteira. Contracheque de uma pessoa mostrava 1/13 e parecia
+    // que 12 estavam devendo assinatura.
+    const alvos=infoDestinatarios(inf);
+    const total=alvos.length;
+    const idsAlvo=alvos.map(function(c){ return c.id; });
+    const assinados=DB.assinaturas.filter(function(a){
+      return a.informativoId===inf.id && (!idsAlvo.length || idsAlvo.indexOf(a.colaboradorId)>=0);
+    }).length;
+    const dt=inf.destinoTipo||'todos';
+    const selo = dt==='pessoa' ? '<span class="badge" style="background:#f3e8f7;color:#7b2d8b;">🔒 pessoal</span>'
+               : dt==='local'  ? '<span class="badge" style="background:#eef4f9;color:var(--brand);">📍 por posto</span>' : '';
     return `<div class="item-card" onclick="verInformativo('${inf.id}')">
       <div class="item-top"><span class="item-title">${inf.titulo}</span><span class="badge b-info">${inf.tipo}</span></div>
       <div class="item-sub">${inf.resumo||inf.conteudo?.slice(0,100)+'...'}</div>
       ${inf.exigeAssinatura?`<div style="margin-top:8px">
         <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span style="color:var(--text2)">Assinaturas recebidas</span><strong>${assinados}/${total}</strong></div>
-        <div class="prog-bar"><div class="prog-fill" style="width:${total?Math.round(assinados/total*100):0}%;background:${assinados===total?'var(--green)':'var(--brand)'}"></div></div>
+        <div class="prog-bar"><div class="prog-fill" style="width:${total?Math.round(assinados/total*100):0}%;background:${total&&assinados===total?'var(--green)':'var(--brand)'}"></div></div>
       </div>`:''}
-      <div class="item-meta">📅 ${inf.data} · ${inf.destino==='todos'?'Todos os colaboradores':inf.destino}</div>
+      <div class="item-meta">📅 ${inf.data} · ${inf.destino==='todos'?'Todos os colaboradores':escaparHTML(inf.destino||'')} ${selo} ${inf.temPdf?'<span class="badge" style="background:#fdf1f0;color:var(--red);">📄 PDF</span>':''}</div>
+      <div style="margin-top:9px;">
+        <button class="btn btn-ghost btn-sm" onclick="arquivarInformativo('${inf.id}',event)">${inf.arquivado?'↩️ Desarquivar':'🗄️ Arquivar'}</button>
+      </div>
     </div>`;
   }).join('');
 }
+
+// ================================================================
+// v59 — INFORMATIVO COM DESTINATARIO DE VERDADE
+//
+// Ate a v58 o campo "destino" era so um rotulo gravado junto. O App
+// Campo nunca olhava para ele: baixava todos os informativos e
+// mostrava todos, para todo mundo. Mandar contracheque por ali fazia
+// o contracheque de um aparecer no celular de todos.
+//
+// Agora o destino viaja em tres campos que o Apps Script v11 le para
+// filtrar ANTES de a lista sair da planilha:
+//   destinoTipo   'todos' | 'local' | 'pessoa'
+//   destinoIds    ids dos colaboradores, quando for 'pessoa'
+//   destinoLocais nomes dos postos, quando for 'local'
+// O campo 'destino' continua sendo gravado como texto, so para a tela
+// e para os informativos antigos continuarem legiveis.
+// ================================================================
+var _infoPdf=null;   // {nome, data(base64)}
 
 function abrirModalNovoInfo(){
   ['info-titulo','info-resumo','info-conteudo'].forEach(i=>document.getElementById(i).value='');
   document.getElementById('info-tipo').value='NR';
   document.getElementById('info-dest').value='todos';
-  document.getElementById('info-dest-cli').style.display='none';
   document.getElementById('info-exige-assin').checked=true;
+  document.getElementById('info-busca-pes').value='';
+  _infoPdf=null;
+  document.getElementById('info-pdf').value='';
+  document.getElementById('info-pdf-info').innerHTML='';
   popularSelectCli('info-cli-sel','');
+  infoPintaLocais(); infoPintaPessoas(); infoTrocaDest();
   document.getElementById('modal-novo-info').classList.remove('hidden');
 }
 
-document.getElementById('info-dest').addEventListener('change',function(){
-  document.getElementById('info-dest-cli').style.display=this.value==='cliente'?'':'none';
-});
+function infoTrocaDest(){
+  var v=document.getElementById('info-dest').value;
+  document.getElementById('info-dest-cli').style.display = (v==='local')?'':'none';
+  document.getElementById('info-dest-pes').style.display = (v==='pessoa')?'':'none';
+}
+
+function infoPintaLocais(){
+  var nomes=(DB.clientes||[]).map(function(c){ return c&&c.nome; }).filter(Boolean).sort();
+  document.getElementById('info-locais-box').innerHTML = nomes.length
+    ? nomes.map(function(n){
+        return '<label style="display:flex;gap:9px;align-items:center;padding:5px 2px;cursor:pointer;font-size:13.5px;">'+
+          '<input type="checkbox" class="info-loc-chk" value="'+escaparHTML(n)+'" style="width:17px;height:17px;">'+
+          escaparHTML(n)+'</label>';
+      }).join('')
+    : '<div style="font-size:13px;color:var(--text3);">Nenhum local cadastrado.</div>';
+}
+
+function infoPintaPessoas(){
+  var busca=(document.getElementById('info-busca-pes').value||'').trim().toLowerCase();
+  var marcados={};
+  document.querySelectorAll('.info-pes-chk:checked').forEach(function(c){ marcados[c.value]=1; });
+  var l=(DB.colaboradores||[]).filter(function(c){ return c&&c.status==='ativo'; })
+        .sort(function(a,b){ return String(a.nome||'').localeCompare(String(b.nome||'')); });
+  if(busca) l=l.filter(function(c){ return String(c.nome||'').toLowerCase().indexOf(busca)>=0; });
+  document.getElementById('info-pessoas-box').innerHTML = l.length
+    ? l.map(function(c){
+        var loc=Array.isArray(c.clientes)?c.clientes.join(', '):(c.clientes||c.cliente||'');
+        return '<label style="display:flex;gap:9px;align-items:flex-start;padding:5px 2px;cursor:pointer;font-size:13.5px;">'+
+          '<input type="checkbox" class="info-pes-chk" value="'+escaparHTML(c.id)+'"'+(marcados[c.id]?' checked':'')+' style="width:17px;height:17px;margin-top:2px;">'+
+          '<span><strong>'+escaparHTML(c.nome||'')+'</strong>'+
+          (loc?('<br><span style="font-size:11.5px;color:var(--text3);">'+escaparHTML(loc)+'</span>'):'')+'</span></label>';
+      }).join('')
+    : '<div style="font-size:13px;color:var(--text3);">Nenhum colaborador encontrado.</div>';
+}
+
+// O PDF so e lido aqui; ele sobe junto com o informativo, no Publicar.
+function infoEscolheuPdf(ev){
+  var f=ev.target.files&&ev.target.files[0];
+  var aviso=document.getElementById('info-pdf-info');
+  _infoPdf=null;
+  if(!f){ aviso.innerHTML=''; return; }
+  if(f.size>8*1024*1024){
+    aviso.innerHTML='<span style="color:var(--red);font-weight:700;">Arquivo muito grande ('+Math.round(f.size/1024/1024)+' MB). O limite é 8 MB.</span>';
+    ev.target.value=''; return;
+  }
+  var r=new FileReader();
+  r.onload=function(e){
+    _infoPdf={nome:f.name,data:e.target.result};
+    aviso.innerHTML='<span style="color:var(--green);font-weight:700;">📄 '+escaparHTML(f.name)+' · '+Math.max(1,Math.round(f.size/1024))+' KB</span>';
+  };
+  r.onerror=function(){ aviso.innerHTML='<span style="color:var(--red);font-weight:700;">Não consegui ler esse arquivo.</span>'; };
+  r.readAsDataURL(f);
+}
+
+// v59: a troca de destinatario agora e tratada por infoTrocaDest(),
+// no onchange do proprio select, porque sao tres opcoes e duas caixas.
 
 function salvarNovoInfo(){
   const titulo=document.getElementById('info-titulo').value.trim();
   const conteudo=document.getElementById('info-conteudo').value.trim();
   if(!titulo||!conteudo){ alert('Preencha título e conteúdo.'); return; }
+
   const dest=document.getElementById('info-dest').value;
-  const destLabel=dest==='todos'?'Todos os colaboradores':nCli(document.getElementById('info-cli-sel').value);
+  var destinoIds=[], destinoLocais=[], destLabel='Todos os colaboradores';
+
+  if(dest==='local'){
+    document.querySelectorAll('.info-loc-chk:checked').forEach(function(c){ destinoLocais.push(c.value); });
+    if(!destinoLocais.length){ alert('Marque pelo menos um posto.'); return; }
+    destLabel = destinoLocais.length===1 ? destinoLocais[0] : (destinoLocais.length+' postos');
+  }
+  if(dest==='pessoa'){
+    document.querySelectorAll('.info-pes-chk:checked').forEach(function(c){ destinoIds.push(c.value); });
+    if(!destinoIds.length){ alert('Marque pelo menos uma pessoa.'); return; }
+    var nomes=destinoIds.map(function(id){
+      var c=(DB.colaboradores||[]).find(function(x){ return x.id===id; });
+      return c?c.nome:id;
+    });
+    destLabel = destinoIds.length===1 ? nomes[0] : (destinoIds.length+' colaboradores');
+  }
+
   const inf={id:gid(),titulo,tipo:document.getElementById('info-tipo').value,
     resumo:document.getElementById('info-resumo').value.trim(),conteudo,
-    destino:destLabel,exigeAssinatura:document.getElementById('info-exige-assin').checked,
+    destino:destLabel,
+    destinoTipo:dest, destinoIds:destinoIds, destinoLocais:destinoLocais,
+    arquivado:false,
+    temPdf:!!_infoPdf, pdfNome:_infoPdf?_infoPdf.nome:'',
+    exigeAssinatura:document.getElementById('info-exige-assin').checked,
     data:new Date().toISOString().slice(0,10),timestamp:Date.now()};
   DB.informativos.push(inf); salvarDB();
+
+  // v59: o PDF vai em POST proprio, para a aba ArquivosInfo. Nao pode
+  // viajar dentro do informativo: a aba Informativos e reescrita
+  // inteira a cada sincronizacao e o anexo se perderia.
+  if(_infoPdf){
+    var _u=_urlScript();
+    if(_u){
+      fetch(_u,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({acao:'salvarArquivoInfo',dados:{
+          infoId:inf.id, nome:_infoPdf.nome, arquivo:_infoPdf.data, data:inf.data
+        }})}).catch(function(){});
+    } else {
+      alert('⚠️ O informativo foi criado, mas o PDF não subiu: falta configurar a URL do sistema em Configurações.');
+    }
+  }
+  _infoPdf=null;
+
   fecharModal('modal-novo-info'); renderInformativos(filtInfo);
   if(navigator.onLine) sincronizar();
 }
 
+// v59: arquivar tira da tela do colaborador e guarda no Gestao.
+// A assinatura que ja foi dada continua registrada — arquivar nao
+// apaga prova nenhuma.
+function arquivarInformativo(id, ev){
+  if(ev&&ev.stopPropagation) ev.stopPropagation();
+  var inf=(DB.informativos||[]).find(function(x){ return x.id===id; });
+  if(!inf) return;
+  var indo=!inf.arquivado;
+  if(indo && !confirm('Arquivar "'+inf.titulo+'"?\n\nEle sai da tela dos colaboradores. As assinaturas já recebidas continuam guardadas.')) return;
+  inf.arquivado=indo;
+  salvarDB(); renderInformativos(filtInfo);
+  if(navigator.onLine) sincronizar();
+}
+
+// Quem DEVIA receber este informativo — a base da conta de assinaturas.
+// Antes era sempre "todos os colaboradores ativos", entao um
+// informativo para uma pessoa so aparecia como 1/13 e parecia que 12
+// estavam devendo assinatura.
+function infoDestinatarios(inf){
+  var ativos=(DB.colaboradores||[]).filter(function(c){ return c&&c.status==='ativo'; });
+  var dt=inf.destinoTipo||'todos';
+  if(dt==='pessoa'){
+    var ids=inf.destinoIds||[];
+    return ativos.filter(function(c){ return ids.indexOf(c.id)>=0; });
+  }
+  if(dt==='local'){
+    var alvos=(inf.destinoLocais||[]).map(function(x){ return String(x||'').trim().toLowerCase(); });
+    if(!alvos.length) return ativos;
+    return ativos.filter(function(c){
+      var meus=Array.isArray(c.clientes)?c.clientes:(typeof c.clientes==='string'&&c.clientes?c.clientes.split('|'):[c.cliente||'']);
+      meus=meus.map(function(x){ return String(x||'').trim().toLowerCase(); });
+      return alvos.some(function(a){ return meus.indexOf(a)>=0; });
+    });
+  }
+  return ativos;
+}
+
 function verInformativo(id){
   const inf=DB.informativos.find(x=>x.id===id); if(!inf) return;
-  const assinados=DB.assinaturas.filter(a=>a.informativoId===id);
-  const total=DB.colaboradores.filter(c=>c.status==='ativo').length;
+  // v59: conta sobre quem devia receber (ver infoDestinatarios)
+  const _alvos=infoDestinatarios(inf);
+  const _idsAlvo=_alvos.map(function(c){ return c.id; });
+  const assinados=DB.assinaturas.filter(function(a){
+    return a.informativoId===id && (!_idsAlvo.length || _idsAlvo.indexOf(a.colaboradorId)>=0);
+  });
+  const total=_alvos.length;
   document.getElementById('mvi-title').textContent=inf.titulo;
   document.getElementById('mvi-body').innerHTML=`
     <div style="display:flex;gap:8px;margin-bottom:12px"><span class="badge b-info">${inf.tipo}</span><span style="font-size:12px;color:var(--text3)">Publicado em ${inf.data}</span></div>
     <p style="font-size:14px;line-height:1.7;margin-bottom:16px">${inf.conteudo}</p>
-    <p style="font-size:12px;color:var(--text3);margin-bottom:12px">Destinatário: ${inf.destino}</p>
+    <p style="font-size:12px;color:var(--text3);margin-bottom:12px">Destinatário: ${escaparHTML(inf.destino||'')}</p>
+    ${inf.pdfLink?`<a href="${inf.pdfLink}" target="_blank" rel="noopener" style="display:block;background:#fdf1f0;border:1.5px solid #f0c8c3;border-radius:10px;padding:12px 14px;margin-bottom:14px;text-decoration:none;color:var(--red);font-weight:700;font-size:13.5px;">📄 ${escaparHTML(inf.pdfNome||'Abrir o PDF')}</a>`
+      :(inf.temPdf?`<div style="background:#fff8e1;border:1.5px solid #f3e2b0;border-radius:10px;padding:11px 13px;margin-bottom:14px;font-size:12.5px;color:#8a5a00;font-weight:700;">📄 PDF enviado — o link aparece depois de Sincronizar.</div>`:'')}
     ${inf.exigeAssinatura?`
       <div style="background:var(--brand-light);border-radius:var(--r);padding:14px;margin-bottom:14px">
         <div style="display:flex;justify-content:space-between;margin-bottom:8px">
@@ -8355,7 +8563,7 @@ if('serviceWorker' in navigator && location.protocol==='https:'){
 (function(){
   var b=document.createElement('div');
   b.style.cssText='position:fixed;bottom:4px;right:8px;font-size:10px;color:#9aa5b1;z-index:9999;pointer-events:none;background:rgba(255,255,255,.75);padding:1px 6px;border-radius:8px;';
-  b.textContent='MJL Gestão v58';
+  b.textContent='MJL Gestão v59';
   b.className='no-print';  // v42: o selinho de versao nao vai ao papel
   document.body.appendChild(b);
 })();
